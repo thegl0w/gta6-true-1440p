@@ -21,13 +21,14 @@ The device's display settings are chosen from the **video-out mode table**:
 
 ## The patch
 
-The payload is sent before launch. When the game starts, it freezes it once, early: after the code is mapped and before the transient heap exists. At that point the mode table is usually not filled yet. It then makes three patches.
+The payload is sent before launch. When the game starts, it freezes it once, early: after the code is mapped and before the transient heap exists. At that point the mode table is usually not filled yet. It then makes four patches.
 
 | Site | Stock | Patched |
 |---|---|---|
 | `0x9aaacc0` (mode constant), plus `0xe3bd4ac` / `0xe3bd504` if already filled | `{3840,2160,60,1}` | `{2560,1440,60,1}` |
 | `0x3f73db4` / `0x3f73dc9` / `0x3f73dd7`: loads of `device+0xe10/+0xe14` in CSettingsManager::ApplySettings (sites published by HSgod) | `mov eax/ecx, [rbx+0xe1x]` | `mov eax/ecx, 2560/1440; nop` |
 | `0x62eadc0`: TAA2U::Update | dynamic scale (default 2/3) | `mov eax, 1.0f; mov [rdi+0x90], eax; mov [rdi+0x94], eax; ret` |
+| 12 loads of the screen viewport size (v0.2.0-beta): `vmovsd` at `0x44a3343/3552/3768/397e/3b94/3daa` and `0x853ec26/ee73/f0c0/f30d/f55a/f7a7` | `[rip → 0xe7bbaa4]` (3840×2160 at run time) | `[rip → 0x9aaacc0]` (the patched mode constant, 2560×1440); only the rel32 changes |
 
 Every site's original bytes are checked before anything is written. If one differs, nothing is written.
 
@@ -42,14 +43,19 @@ exp 3: mode table 1440p, NATIVE scene 2560x1440 (output 2560x1440, mode table pa
   game ran 271 s (incl. 3-5 min of fast driving), then closed by hand
 ```
 
-## Known issue: HUD and loading screen
+## Loading screen fix (v0.2.0-beta)
 
-One size pair still holds 3840×2160: the 2D **screen viewport size** at `0xe7bbaa4/0xe7bbaa8`.
-- It's a static `.data` default with no writers.
-- Six readers use it unconditionally, among them the screen viewport setup at `0x853eba0` and the device-reset path at `0x44a2e60`.
+The 2D **screen viewports** took their pixel window from a size pair at `0xe7bbaa4/0xe7bbaa8`. The game fills that pair with the TV's real 3840×2160 at run time, after the launch-time patch, through a pointer. So the 2D viewport was 3840 wide on a 2560 surface, and the loading screen was drawn 2/3 size in the top-left corner.
 
-So the 2D viewport is 3840 wide on a 2560 surface:
-- anything placed in pixels lands 2/3 size in the top-left (the loading screen);
-- anything sized against the viewport comes out 1.5× too large (the HUD).
+The pair's 12 unconditional readers (the viewport setup at `0x853eba0` and its siblings `0x853ee79/0x853f60c`, and the device-reset path at `0x44a2e60`) now load the patched mode constant instead. Console result (test build exp1440-h): `screen viewport window 0,0 2560x1440`, and the loading screen fills the screen.
 
-Setting that pair to 2560×1440 at launch is the planned fix. It is built and waiting for a console test.
+## Known issue: HUD about 1.5× too large
+
+The HUD (minimap, health bars) is drawn about 1.5× too large: 3840/2560, as if laid out for a 4K target. Edges are still anchored correctly.
+
+Already ruled out on the console (test builds exp1440-i to -k):
+- the display maximum the game derives from the TV;
+- the 0xe7bbaa4 pair itself, even when it is overwritten at run time;
+- any 3840×2160 value left in the game's global memory: none is left.
+
+The cause is inside the game's UI scaling. On the Xbox build the interface is kept in its own 3840×2160 target and scaled down onto the frame (see foxhound's notes), which points the same way. The next fix is being tested.

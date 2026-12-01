@@ -2,15 +2,15 @@
 
 **Native 2560×1440 rendering for GTA VI on a jailbroken PS5.** The 3D scene renders at the full 2560×1440, with no upscaling. The stock game renders it at 2/3 of 4K (2560×1440) and upscales it to 3840×2160.
 
-> **Alpha (v0.1.0-alpha).** The native scene is working and was stable in testing. The **HUD and menus are still too large**, and the **loading screen is drawn small in the top-left corner**. Both are known, the cause is found, and a fix is coming in the next release.
+> **Beta (v0.2.0-beta, pre-release).** The native scene works and was stable in testing, and **the loading screen is now fixed**: it fills the screen. The **HUD is still too large** (about 1.5×, e.g. the minimap). A fix is coming in a later release; the cause is narrowed down to the game's UI scaling and the next fix is being tested.
 
 ## Status
 
 | | |
 |---|---|
 | Native 2560×1440 scene (scale 1.0) | ✅ console-verified: in game, stable, including fast driving, on the stock render memory |
-| HUD / menus at the right size | ❌ oversized (fix identified, in testing) |
-| Loading screen | ❌ small in the top-left corner (same fix) |
+| Loading screen | ✅ fixed in v0.2.0-beta (fills the screen), console-verified |
+| HUD at the right size | ❌ about 1.5× too large (fix in progress) |
 | Frame generation | not included; a combined build with [LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen) is planned |
 | HDR | untested |
 
@@ -20,7 +20,7 @@
 
 On any other game version the payload changes nothing: it checks every original byte before writing.
 
-The verification run used the same patches inside a test build. This release build packages exactly those patches on their own. The test build also applied some unrelated LPZ tweaks, which are not part of this release.
+The verification runs used the same patches inside test builds (exp1440-f for the scene, exp1440-h to -k for the loading-screen fix). This release build packages exactly those patches on their own. The test builds also applied some unrelated LPZ tweaks and diagnostics, which are not part of this release. The v0.2.0-beta build itself has not been run on a console yet; the v0.1.0-alpha build was.
 
 ## Use
 
@@ -40,9 +40,10 @@ The game never had a real 1440p mode. Earlier attempts changed the output size, 
 
 The reason is in how the game builds its display mode list. It builds it from **one read-only constant**: `{3840, 2160, 60 Hz}` at RVA `0x9aaacc0`. About **116 render-size calculations** read the display size straight from that device setting, not from the resolution variables that other patches change.
 
-This payload changes that one entry to 2560×1440, so the game treats the display as a 1440p screen, the way it treats a 1080p TV. It also makes two smaller changes:
+This payload changes that one entry to 2560×1440, so the game treats the display as a 1440p screen, the way it treats a 1080p TV. It also makes three smaller changes:
 - it sets the output size to 2560×1440;
-- it fixes the scene scale at 1.0.
+- it fixes the scene scale at 1.0;
+- it makes the 2D screen viewports use 2560×1440. The game fills their size with the TV's real 3840×2160 at run time, which drew the loading screen 2/3 size in the top-left corner.
 
 Every site is checked byte for byte before anything is written. See [docs/how-it-works.md](docs/how-it-works.md) for the addresses and the test log.
 

@@ -14,6 +14,10 @@
  *     output_res); no code from that project is included.
  *  3. Scene scale: TAA2U::Update (RVA 0x62eadc0) becomes a fixed scale of 1.0 (the game's default is 2/3), so the 3D
  *     scene renders at the full 2560x1440. Fits in the game's stock 728 MB transient render budget.
+ *  4. Screen viewports (fixes the loading screen): the 2D screen viewports take their pixel window from a size pair at
+ *     0xe7bbaa4 that the game fills with the TV's 3840x2160 at run time. Its 12 unconditional readers (vmovsd in the
+ *     viewport setup 0x853eba0/0x853ee79/0x853f60c and the device-reset path 0x44a2e60) are pointed at the patched mode
+ *     constant (patch 1, now {2560,1440}) instead: only the rel32 of each load changes.
  *
  * Every site is written only if all its bytes are the expected originals; if anything differs (other game version, another
  * patch already there) nothing is written and the game runs stock. Nothing is written to disk except the log.
@@ -101,6 +105,16 @@ static const uint32_t MODE_ENT_RVA[2] = {0xe3bd4acu, 0xe3bd504u};            /* 
 static const uint8_t K4[16] = {0x00, 0x0f, 0, 0, 0x70, 0x08, 0, 0, 0x3c, 0, 0, 0, 0x01, 0, 0, 0};   /* {3840,2160,60,1} */
 #define TAA_RVA 0x62eadc0u
 static const uint8_t TAA_ORIG[18] = {0xc4, 0xe2, 0x79, 0x18, 0x05, 0x23, 0x0c, 0x99, 0x03, 0xc5, 0xf8, 0x13, 0x87, 0x90, 0x00, 0x00, 0x00, 0xc3};
+/* the 12 vmovsd xmm, qword [rip -> 0xe7bbaa4] (screen viewport size): address, first 4 bytes, stock rel32, new rel32 (-> 0x9aaacc0) */
+static const struct { uint32_t rva; uint8_t op[4]; uint32_t old, neu; } VP[] = {
+  {0x44a3343u, {0xc5,0xfb,0x10,0x05}, 0x0a318759u, 0x05607975u}, {0x44a3552u, {0xc5,0xfb,0x10,0x05}, 0x0a31854au, 0x05607766u},
+  {0x44a3768u, {0xc5,0xfb,0x10,0x05}, 0x0a318334u, 0x05607550u}, {0x44a397eu, {0xc5,0xfb,0x10,0x05}, 0x0a31811eu, 0x0560733au},
+  {0x44a3b94u, {0xc5,0xfb,0x10,0x05}, 0x0a317f08u, 0x05607124u}, {0x44a3daau, {0xc5,0xfb,0x10,0x05}, 0x0a317cf2u, 0x05606f0eu},
+  {0x853ec26u, {0xc5,0xfb,0x10,0x0d}, 0x0627ce76u, 0x0156c092u}, {0x853ee73u, {0xc5,0xfb,0x10,0x0d}, 0x0627cc29u, 0x0156be45u},
+  {0x853f0c0u, {0xc5,0xfb,0x10,0x0d}, 0x0627c9dcu, 0x0156bbf8u}, {0x853f30du, {0xc5,0xfb,0x10,0x0d}, 0x0627c78fu, 0x0156b9abu},
+  {0x853f55au, {0xc5,0xfb,0x10,0x0d}, 0x0627c542u, 0x0156b75eu}, {0x853f7a7u, {0xc5,0xfb,0x10,0x0d}, 0x0627c2f5u, 0x0156b511u},
+};
+#define NVP ((int)(sizeof VP / sizeof VP[0]))
 
 /* the process is frozen: 1 = applied, 0 = not far enough yet (try again), <0 = give up (game runs stock) */
 static int try_patch(pid_t pid) {
@@ -126,6 +140,11 @@ static int try_patch(pid_t pid) {
   }
   if (kernel_proc_copyout(pid, BASE + TAA_RVA, cur, 18) || memcmp(cur, TAA_ORIG, 18)) {
     logf2("%s\n", "scene scale function differs (another resolution patch running?): nothing patched"); return -6; }
+  for (int i = 0; i < NVP; i++) {
+    uint32_t rel;
+    if (kernel_proc_copyout(pid, BASE + VP[i].rva, cur, 8) || memcmp(cur, VP[i].op, 4) || (memcpy(&rel, cur + 4, 4), rel != VP[i].old)) {
+      logf2("%s\n", "screen viewport site differs: nothing patched"); return -11; }
+  }
 
   /* 1. mode table */
   uint32_t wh[2] = {OUT_W, OUT_H};
@@ -141,7 +160,10 @@ static int try_patch(pid_t pid) {
   float one = 1.0f; uint8_t taa[18] = {0xb8, 0, 0, 0, 0, 0x89, 0x87, 0x90, 0, 0, 0, 0x89, 0x87, 0x94, 0, 0, 0, 0xc3};
   memcpy(taa + 1, &one, 4);
   if (write_checked(pid, BASE + TAA_RVA, taa, 18)) { logf2("%s\n", "scene scale write failed"); return -10; }
-  if (g_log) { fprintf(g_log, "patched: display mode 4K -> %ux%u (filled entries: SDR %s, HDR %s), output %ux%u, scene scale 1.0\n",
+  /* 4. screen viewport size loads -> the patched mode constant (rel32 only) */
+  for (int i = 0; i < NVP; i++)
+    if (write_checked(pid, BASE + VP[i].rva + 4, &VP[i].neu, 4)) { logf2("%s\n", "screen viewport write failed"); return -12; }
+  if (g_log) { fprintf(g_log, "patched: display mode 4K -> %ux%u (filled entries: SDR %s, HDR %s), output %ux%u, scene scale 1.0, 12 screen viewport loads\n",
                        OUT_W, OUT_H, filled[0] ? "yes" : "not yet", filled[1] ? "yes" : "not yet", OUT_W, OUT_H); fflush(g_log); }
   return 1;
 }
