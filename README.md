@@ -20,7 +20,7 @@
 
 On any other game version the payload changes nothing: it checks every original byte before writing.
 
-The verification runs used the same patches inside test builds: exp1440-f for the scene, exp1440-h to -k for the loading-screen fix, and exp1440-am/-an for the HUD fix. This release build packages exactly those patches on their own. The test builds also applied some unrelated LPZ tweaks and diagnostics, which are not part of this release. The v0.3.0-beta build itself has not been run on a console yet; the v0.1.0-alpha build was.
+The verification runs used the same patches inside test builds: exp1440-f for the scene, exp1440-h to -k for the loading-screen fix, and exp1440-am/-an for the HUD fix. This release build packages exactly those patches on their own. The test builds also applied some unrelated LPZ tweaks and diagnostics, which are not part of this release. The v0.3.0-beta release build itself was also run on the console: HUD right, and its log shows every patch applied.
 
 ## Use
 
