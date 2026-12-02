@@ -2,7 +2,7 @@
 
 **Native 2560×1440 rendering for GTA VI on a jailbroken PS5.** The 3D scene renders at the full 2560×1440, with no upscaling. The stock game renders it at 2/3 of 4K (2560×1440) and upscales it to 3840×2160.
 
-> **Beta (v0.2.0-beta, pre-release).** The native scene works and was stable in testing, and **the loading screen is now fixed**: it fills the screen. The **HUD is still too large** (about 1.5×, e.g. the minimap). A fix is coming in a later release; the cause is narrowed down to the game's UI scaling and the next fix is being tested.
+> **Beta (v0.3.0-beta, pre-release).** The native scene works and was stable in testing, the loading screen fills the screen, and **the HUD is now the right size**: the minimap, pause menu and map look as they do on a 4K output.
 
 ## Status
 
@@ -10,7 +10,7 @@
 |---|---|
 | Native 2560×1440 scene (scale 1.0) | ✅ console-verified: in game, stable, including fast driving, on the stock render memory |
 | Loading screen | ✅ fixed in v0.2.0-beta (fills the screen), console-verified |
-| HUD at the right size | ❌ about 1.5× too large (fix in progress) |
+| HUD and menus at the right size | ✅ fixed in v0.3.0-beta; HUD, pause menu, map, loading screen and waypoints checked on the console |
 | Frame generation | not included; a combined build with [LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen) is planned |
 | HDR | untested |
 
@@ -20,7 +20,7 @@
 
 On any other game version the payload changes nothing: it checks every original byte before writing.
 
-The verification runs used the same patches inside test builds (exp1440-f for the scene, exp1440-h to -k for the loading-screen fix). This release build packages exactly those patches on their own. The test builds also applied some unrelated LPZ tweaks and diagnostics, which are not part of this release. The v0.2.0-beta build itself has not been run on a console yet; the v0.1.0-alpha build was.
+The verification runs used the same patches inside test builds: exp1440-f for the scene, exp1440-h to -k for the loading-screen fix, and exp1440-am/-an for the HUD fix. This release build packages exactly those patches on their own. The test builds also applied some unrelated LPZ tweaks and diagnostics, which are not part of this release. The v0.3.0-beta build itself has not been run on a console yet; the v0.1.0-alpha build was.
 
 ## Use
 

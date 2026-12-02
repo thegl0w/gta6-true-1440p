@@ -49,13 +49,18 @@ The 2D **screen viewports** took their pixel window from a size pair at `0xe7bba
 
 The pair's 12 unconditional readers (the viewport setup at `0x853eba0` and its siblings `0x853ee79/0x853f60c`, and the device-reset path at `0x44a2e60`) now load the patched mode constant instead. Console result (test build exp1440-h): `screen viewport window 0,0 2560x1440`, and the loading screen fills the screen.
 
-## Known issue: HUD about 1.5× too large
+## HUD fix (v0.3.0-beta)
 
-The HUD (minimap, health bars) is drawn about 1.5× too large: 3840/2560, as if laid out for a 4K target. Edges are still anchored correctly.
+**Problem.** The UI is authored in 4K pixels: the minimap element is 604×336. The game has no other UI size; even with the PS5 set to 1080p output it renders a 4K frame and the console scales it down. At 1440p the 15 UI roots took the screen size (2560×1440) from the default UI screen and from the root update, and the UI draws its layout units 1:1 as pixels. So the HUD came out 3840/2560 = 1.5× too large.
 
-Already ruled out on the console (test builds exp1440-i to -k):
-- the display maximum the game derives from the TV;
-- the 0xe7bbaa4 pair itself, even when it is overwritten at run time;
-- any 3840×2160 value left in the game's global memory: none is left.
+**Fix.** Keep the 4K design space and scale it to the screen with the UI's own render scale (root+0x108, which the renderer multiplies down the element tree):
 
-The cause is inside the game's UI scaling. On the Xbox build the interface is kept in its own 3840×2160 target and scaled down onto the frame (see foxhound's notes), which points the same way. The next fix is being tested.
+| Site | Stock | Patched |
+|---|---|---|
+| `0x1963f30` / `0x1963f40`: default UI screen GetWidth / GetHeight | `mov eax, [post/UI W/H]` | `mov eax, 3840 / 2160; ret` |
+| `0x1c8ac97` / `0x1c8acb2` / `0x1c8b12a` / `0x1c8b145`: post/UI size loads in the UI root update `0x1c8abc0` | `mov r13d/eax/r12d/eax, [0xcd4e260/4]` | `mov …, 3840 / 2160; nop` |
+| `0x1c8a400`: root measure `0x1c8a3f0` (root vtable `0xa3cefa0` slot 40), stored to root+0x108 at `0x1c8a41d` | `vbroadcastss xmm0, [0x9c7a2dc]` (1.0) | `vbroadcastss xmm0, [0x9c7b9ec]` (the game's own 2/3 constant); only the rel32 changes |
+
+The root measure resets the root's render scale on every layout pass. That is why writing the scale at run time never held, and why the change has to go into the measure itself.
+
+**Console result** (test build exp1440-am, 4K layout + render scale 2/3): root 1's +0x108 = 0.6667, and the minimap is drawn at x 43–445, y 1178–1402 (402 px wide, 15.7 % of the screen, as on a 4K output). The pause menu, the map, the loading screen and a map waypoint (pin and minimap edge marker) were checked as well, with scripted controller input (exp1440-an4 to -an6).

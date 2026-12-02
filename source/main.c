@@ -18,6 +18,16 @@
  *     0xe7bbaa4 that the game fills with the TV's 3840x2160 at run time. Its 12 unconditional readers (vmovsd in the
  *     viewport setup 0x853eba0/0x853ee79/0x853f60c and the device-reset path 0x44a2e60) are pointed at the patched mode
  *     constant (patch 1, now {2560,1440}) instead: only the rel32 of each load changes.
+ *  5. HUD and menus at the right size: the UI is authored in 4K pixels and the game has no other UI size (even a 1080p
+ *     PS5 output gets a 4K frame scaled down by the console). At 1440p the UI roots took the 2560x1440 screen size and
+ *     the UI drew 1:1, so every HUD element was 1.5x too big. Three changes restore the 4K design space and scale it to
+ *     the screen with the UI's own render scale:
+ *     a. the default UI screen's GetWidth/GetHeight (RVA 0x1963f30/0x1963f40) return 3840/2160;
+ *     b. the UI root update (0x1c8abc0) lays the 15 UI roots out at 3840x2160 (four loads of the post/UI size become
+ *        immediates: 0x1c8ac97, 0x1c8acb2, 0x1c8b12a, 0x1c8b145);
+ *     c. the root measure (0x1c8a3f0) sets each root's render scale (root+0x108) to 2/3 instead of 1.0 on every layout
+ *        pass: its vbroadcastss at 0x1c8a400 reads the game's own 2/3 constant (0x9c7b9ec) instead of 1.0 (0x9c7a2dc).
+ *     HUD, pause menu, map, loading screen and waypoints were checked on the console at 2560x1440.
  *
  * Every site is written only if all its bytes are the expected originals; if anything differs (other game version, another
  * patch already there) nothing is written and the game runs stock. Nothing is written to disk except the log.
@@ -115,6 +125,23 @@ static const struct { uint32_t rva; uint8_t op[4]; uint32_t old, neu; } VP[] = {
   {0x853f55au, {0xc5,0xfb,0x10,0x0d}, 0x0627c542u, 0x0156b75eu}, {0x853f7a7u, {0xc5,0xfb,0x10,0x0d}, 0x0627c2f5u, 0x0156b511u},
 };
 #define NVP ((int)(sizeof VP / sizeof VP[0]))
+/* 5a. default UI screen GetWidth/GetHeight: mov eax,[post/UI W/H] -> mov eax,3840/2160; ret */
+static const struct { uint32_t rva; uint8_t old[6], neu[6]; } UIG[] = {
+  {0x1963f30u, {0x8b, 0x05, 0x2a, 0xa3, 0x3e, 0x0b}, {0xb8, 0x00, 0x0f, 0x00, 0x00, 0xc3}},
+  {0x1963f40u, {0x8b, 0x05, 0x1e, 0xa3, 0x3e, 0x0b}, {0xb8, 0x70, 0x08, 0x00, 0x00, 0xc3}},
+};
+/* 5b. UI root update: the four loads of the post/UI size -> immediates 3840/2160 (+ nop) */
+static const struct { uint32_t rva; int len; uint8_t old[7], neu[7]; } UIR[] = {
+  {0x1c8ac97u, 7, {0x44, 0x8b, 0x2d, 0xc2, 0x35, 0x0c, 0x0b}, {0x41, 0xbd, 0x00, 0x0f, 0x00, 0x00, 0x90}},   /* mov r13d,3840 */
+  {0x1c8acb2u, 6, {0x8b, 0x05, 0xac, 0x35, 0x0c, 0x0b},       {0xb8, 0x70, 0x08, 0x00, 0x00, 0x90}},         /* mov eax,2160 */
+  {0x1c8b12au, 7, {0x44, 0x8b, 0x25, 0x2f, 0x31, 0x0c, 0x0b}, {0x41, 0xbc, 0x00, 0x0f, 0x00, 0x00, 0x90}},   /* mov r12d,3840 */
+  {0x1c8b145u, 6, {0x8b, 0x05, 0x19, 0x31, 0x0c, 0x0b},       {0xb8, 0x70, 0x08, 0x00, 0x00, 0x90}},         /* mov eax,2160 */
+};
+/* 5c. root measure: vbroadcastss xmm0,[1.0] -> [2/3] (rel32 only); the store to root+0x108 follows at 0x1c8a41d */
+#define UIS_RVA 0x1c8a400u
+#define UIS_K23_RVA 0x9c7b9ecu   /* rodata 0x3f2aaaab = 2/3 */
+static const uint8_t UIS_OLD[9] = {0xc4, 0xe2, 0x79, 0x18, 0x05, 0xd3, 0xfe, 0xfe, 0x07};
+static const uint8_t UIS_NEU[4] = {0xe3, 0x15, 0xff, 0x07};
 
 /* the process is frozen: 1 = applied, 0 = not far enough yet (try again), <0 = give up (game runs stock) */
 static int try_patch(pid_t pid) {
@@ -145,6 +172,16 @@ static int try_patch(pid_t pid) {
     if (kernel_proc_copyout(pid, BASE + VP[i].rva, cur, 8) || memcmp(cur, VP[i].op, 4) || (memcpy(&rel, cur + 4, 4), rel != VP[i].old)) {
       logf2("%s\n", "screen viewport site differs: nothing patched"); return -11; }
   }
+  for (int i = 0; i < 2; i++)
+    if (kernel_proc_copyout(pid, BASE + UIG[i].rva, cur, 6) || memcmp(cur, UIG[i].old, 6)) {
+      logf2("%s\n", "UI screen size site differs: nothing patched"); return -13; }
+  for (int i = 0; i < 4; i++)
+    if (kernel_proc_copyout(pid, BASE + UIR[i].rva, cur, UIR[i].len) || memcmp(cur, UIR[i].old, UIR[i].len)) {
+      logf2("%s\n", "UI root layout site differs: nothing patched"); return -14; }
+  uint32_t k23 = 0;
+  if (kernel_proc_copyout(pid, BASE + UIS_K23_RVA, &k23, 4) || k23 != 0x3f2aaaabu ||
+      kernel_proc_copyout(pid, BASE + UIS_RVA, cur, 9) || memcmp(cur, UIS_OLD, 9)) {
+    logf2("%s\n", "UI render scale site differs: nothing patched"); return -15; }
 
   /* 1. mode table */
   uint32_t wh[2] = {OUT_W, OUT_H};
@@ -163,7 +200,13 @@ static int try_patch(pid_t pid) {
   /* 4. screen viewport size loads -> the patched mode constant (rel32 only) */
   for (int i = 0; i < NVP; i++)
     if (write_checked(pid, BASE + VP[i].rva + 4, &VP[i].neu, 4)) { logf2("%s\n", "screen viewport write failed"); return -12; }
-  if (g_log) { fprintf(g_log, "patched: display mode 4K -> %ux%u (filled entries: SDR %s, HDR %s), output %ux%u, scene scale 1.0, 12 screen viewport loads\n",
+  /* 5. UI: 4K design space (screen getters + root layout), drawn at render scale 2/3 */
+  for (int i = 0; i < 2; i++)
+    if (write_checked(pid, BASE + UIG[i].rva, UIG[i].neu, 6)) { logf2("%s\n", "UI screen size write failed"); return -16; }
+  for (int i = 0; i < 4; i++)
+    if (write_checked(pid, BASE + UIR[i].rva, UIR[i].neu, UIR[i].len)) { logf2("%s\n", "UI root layout write failed"); return -17; }
+  if (write_checked(pid, BASE + UIS_RVA + 5, UIS_NEU, 4)) { logf2("%s\n", "UI render scale write failed"); return -18; }
+  if (g_log) { fprintf(g_log, "patched: display mode 4K -> %ux%u (filled entries: SDR %s, HDR %s), output %ux%u, scene scale 1.0, 12 screen viewport loads, UI 3840x2160 at scale 2/3\n",
                        OUT_W, OUT_H, filled[0] ? "yes" : "not yet", filled[1] ? "yes" : "not yet", OUT_W, OUT_H); fflush(g_log); }
   return 1;
 }
